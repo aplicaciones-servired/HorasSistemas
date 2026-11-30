@@ -1,10 +1,10 @@
 services:
   web_horas:
-    image: nginx:stable-alpine3.19-slim
+    build:
+      context: .
+      dockerfile: client/Dockerfile
     container_name: web_horas
-    volumes:
-      - ./client/dist:/usr/share/nginx/html
-      - ./nginx.conf:/etc/nginx/nginx.conf
+    image: web-horas
     depends_on:
       - horas-server-1
     networks:

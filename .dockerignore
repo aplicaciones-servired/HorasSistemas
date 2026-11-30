@@ -1,0 +1,7 @@
+.git
+**/node_modules
+**/.env
+server
+client/src
+*.xlsx
+AGENTS.md
