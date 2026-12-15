@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { FechaCorte, RegistroAsistencia, Persona, Cargo } from '../models';
 import { HorasExtrasService } from '../services/horasExtrasService';
-import { sendExcelEmail } from '../services/emailService';
+import { sendExcelEmail, normalizeEmpresa, type EmpresaValida } from '../services/emailService';
 
 const horasExtrasService = new HorasExtrasService();
 
@@ -131,7 +131,6 @@ export const deleteFechaCorte = async (req: Request, res: Response): Promise<voi
 
 export const finalizarFechaCorte = async (req: Request, res: Response): Promise<void> => {
   const id = String(req.params.id);
-  const empresa = (req.query.empresa as string | undefined)?.trim();
   const fecha = await FechaCorte.findByPk(id);
 
   if (!fecha) {
@@ -152,6 +151,19 @@ export const finalizarFechaCorte = async (req: Request, res: Response): Promise<
     return;
   }
 
+  const empresasEnRegistros = Array.from(
+    new Set(
+      registros
+        .map((r: any) => normalizeEmpresa(r.persona?.empresa))
+        .filter((emp): emp is EmpresaValida => Boolean(emp))
+    )
+  );
+
+  const empresa: EmpresaValida | undefined =
+    normalizeEmpresa(req.query.empresa as string | undefined) ??
+    normalizeEmpresa(fecha.empresa) ??
+    (empresasEnRegistros.length === 1 ? empresasEnRegistros[0] : undefined);
+
   if (!fecha.completada) {
     fecha.completada = true;
     await fecha.save();
@@ -162,8 +174,11 @@ export const finalizarFechaCorte = async (req: Request, res: Response): Promise<
   const empresaLabel = empresa ? `_${empresa}` : '';
   const filename = `Novedades_nomina_jamundi${empresaLabel}_${fecha.fechaInicio}_${fecha.fechaFin}.xlsx`;
 
+  let emailSent = false;
+  let emailError = '';
+
   if (empresa) {
-    const registrosFiltrados = registros.filter((r: any) => r.persona?.empresa === empresa);
+    const registrosFiltrados = registros.filter((r: any) => normalizeEmpresa(r.persona?.empresa) === empresa);
     const fechas = registrosFiltrados.map((r: any) => new Date(`${r.fecha}T12:00:00`));
     let periodo = `${fecha.fechaInicio} al ${fecha.fechaFin}`;
     if (fechas.length > 0) {
@@ -172,16 +187,28 @@ export const finalizarFechaCorte = async (req: Request, res: Response): Promise<
       const fmt = (d: Date) => `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
       periodo = `${fmt(new Date(minTs))} al ${fmt(new Date(maxTs))}`;
     }
-    sendExcelEmail({
-      empresa: empresa as 'Servired' | 'Multired',
-      filename,
-      buffer: Buffer.from(buffer),
-      periodo
-    }).catch((err: Error) => console.error('Error enviando correo en background:', err));
+
+    try {
+      await sendExcelEmail({
+        empresa,
+        filename,
+        buffer: Buffer.from(buffer),
+        periodo
+      });
+      emailSent = true;
+    } catch (err) {
+      console.error('Error enviando correo:', err);
+      emailError = err instanceof Error ? err.message : 'Error desconocido al enviar el correo';
+    }
+  } else {
+    emailError = 'La fecha de corte no tiene una empresa asignada (Servired o Multired)';
   }
 
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('X-Email-Sent', String(emailSent));
+  res.setHeader('X-Email-Empresa', empresa ?? '');
+  res.setHeader('X-Email-Error', emailError ? encodeURIComponent(emailError) : '');
   res.send(buffer);
 };
 

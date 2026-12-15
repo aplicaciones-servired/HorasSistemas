@@ -8,6 +8,22 @@ export interface FechaCortePayload {
   empresa?: string | null;
 }
 
+export interface FinalizarFechaCorteResult {
+  blob: Blob;
+  emailSent: boolean;
+  emailEmpresa?: string;
+  emailError?: string;
+}
+
+function decodeHeaderValue(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export const fechaCorteService = {
   async list(empresa?: string): Promise<FechaCorte[]> {
     const params: Record<string, string> = {};
@@ -30,14 +46,24 @@ export const fechaCorteService = {
     await api.delete(`/fechas-corte/${id}`);
   },
 
-  async finalizar(id: number, empresa?: string): Promise<Blob> {
+  async finalizar(id: number, empresa?: string): Promise<FinalizarFechaCorteResult> {
     const params: Record<string, string> = {};
     if (empresa) params.empresa = empresa;
     const response = await api.post(`/fechas-corte/${id}/finalizar`, null, {
       responseType: 'blob',
+      timeout: 30000,
       params
     });
-    return response.data;
+    const emailSentHeader = String(response.headers['x-email-sent'] ?? '').toLowerCase();
+    const emailEmpresaHeader = String(response.headers['x-email-empresa'] ?? '').trim();
+    const emailError = decodeHeaderValue(response.headers['x-email-error']);
+
+    return {
+      blob: response.data,
+      emailSent: emailSentHeader === 'true',
+      emailEmpresa: emailEmpresaHeader || undefined,
+      emailError
+    };
   },
 
   async listRegistros(id: number, empresa?: string): Promise<RegistroAsistencia[]> {

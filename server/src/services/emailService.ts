@@ -1,51 +1,65 @@
 import nodemailer from 'nodemailer';
 
-function createTransporter(empresa: 'Servired' | 'Multired') {
+export type EmpresaValida = 'Servired' | 'Multired';
+
+export function normalizeEmpresa(empresa?: string | null): EmpresaValida | undefined {
+  const value = empresa?.trim().toLowerCase();
+  if (value === 'servired') return 'Servired';
+  if (value === 'multired') return 'Multired';
+  return undefined;
+}
+
+function getSmtpCredentials(empresa: EmpresaValida) {
   const user = empresa === 'Multired' ? process.env.SMTP_USER_MULTIRED : process.env.SMTP_USER;
   const pass = empresa === 'Multired' ? process.env.SMTP_PASS_MULTIRED : process.env.SMTP_PASS;
-  
+  return { user: user?.trim(), pass: pass?.trim() };
+}
+
+function createTransporter(empresa: EmpresaValida) {
+  const { user, pass } = getSmtpCredentials(empresa);
 
   return nodemailer.createTransport({
     host: process.env.SMTP_HOST || 'smtp.gmail.com',
     port: Number(process.env.SMTP_PORT) || 587,
     secure: false,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: { user, pass }
   });
 }
 
 interface SendExcelEmailOptions {
-  empresa: 'Servired' | 'Multired';
+  empresa: EmpresaValida | string;
   filename: string;
   buffer: Buffer;
   periodo: string;
 }
 
-const correo = process.env.ENVIO_MAIL;
-if (!correo) {
-  console.error('⚠️  Variable de entorno ENVIO_MAIL no configurada. Los correos no se enviarán.');
-}
-const RECIPIENTS: Record<string, string[]> = {
-  Servired: [correo ?? ''],
-  Multired: [correo ?? '']
-};
-
-const SIGNATURES: Record<string, string> = {
+const SIGNATURES: Record<EmpresaValida, string> = {
   Servired: 'camilo andres calvache',
   Multired: 'Diego Giraldo Garcia'
 };
 
 export const sendExcelEmail = async (options: SendExcelEmailOptions): Promise<void> => {
-  const { empresa, filename, buffer, periodo } = options;
-
-  const from = empresa === 'Multired' ? process.env.SMTP_USER_MULTIRED : process.env.SMTP_USER;
-  const to = RECIPIENTS[empresa];
-  const firma = SIGNATURES[empresa];
-
-  if (!from) {
-    throw new Error(`No hay configurado un correo SMTP para ${empresa}. Verifica las variables SMTP en .env`);
+  const empresa = normalizeEmpresa(options.empresa);
+  if (!empresa) {
+    throw new Error(`Empresa no válida para envío de correo: "${options.empresa ?? ''}". Debe ser Servired o Multired`);
   }
 
-  if (!to || to.length === 0 || !to[0]) {
+  const { filename, buffer, periodo } = options;
+  const { user: from, pass } = getSmtpCredentials(empresa);
+  const to = (process.env.ENVIO_MAIL ?? '')
+    .split(',')
+    .map((email) => email.trim())
+    .filter(Boolean);
+  const firma = SIGNATURES[empresa];
+
+  if (!from || !pass) {
+    throw new Error(`No hay configuradas credenciales SMTP para ${empresa}. Verifica las variables SMTP en .env`);
+  }
+
+  if (to.length === 0) {
     throw new Error(`No hay destinatario configurado para ${empresa}. Verifica ENVIO_MAIL en .env`);
   }
 

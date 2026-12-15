@@ -200,16 +200,18 @@ export const useDashboard = () => {
 
   const handleFinalizarFechaCorte = async (id: number, empresa?: string): Promise<void> => {
     const fc = fechasCorte.find((f) => f.id === id);
+    const empresaEfectiva = empresa?.trim() || fc?.empresa?.trim() || undefined;
     const mensaje = fc?.completada
-      ? `¿Regenerar el Excel para esta fecha de corte${empresa ? ` (${empresa})` : ''}?`
-      : `¿Finalizar esta fecha de corte${empresa ? ` (${empresa})` : ''}? Se generará el archivo Excel.`;
+      ? `¿Regenerar el Excel para esta fecha de corte${empresaEfectiva ? ` (${empresaEfectiva})` : ''}?`
+      : `¿Finalizar esta fecha de corte${empresaEfectiva ? ` (${empresaEfectiva})` : ''}? Se generará el archivo Excel.`;
     const confirmado = await confirm(mensaje);
     if (!confirmado) return;
 
     setIsSavingFechaCorte(true);
     try {
-      const blob = await fechaCorteService.finalizar(id, empresa);
-      const empresaLabel = empresa ? `_${empresa}` : '';
+      const { blob, emailSent, emailEmpresa, emailError } = await fechaCorteService.finalizar(id, empresaEfectiva);
+      const empresaFinal = emailEmpresa || empresaEfectiva;
+      const empresaLabel = empresaFinal ? `_${empresaFinal}` : '';
       const filename = fc
         ? `Novedades_nomina_jamundi${empresaLabel}_${fc.fechaInicio}_${fc.fechaFin}.xlsx`
         : `Novedades_nomina_jamundi${empresaLabel}.xlsx`;
@@ -221,10 +223,16 @@ export const useDashboard = () => {
       link.click();
       link.parentNode?.removeChild(link);
       window.URL.revokeObjectURL(url);
-      if (empresa) {
-        setStatus({ type: 'success', message: `Excel descargado y correo enviado a destinatarios de ${empresa}.` });
+      if (emailSent) {
+        setStatus({
+          type: 'success',
+          message: `Excel descargado y correo enviado correctamente${empresaFinal ? ` (${empresaFinal})` : ''}.`
+        });
       } else {
-        setStatus({ type: 'success', message: 'Fecha de corte finalizada y Excel descargado.' });
+        setStatus({
+          type: 'error',
+          message: `Excel descargado, pero NO se pudo enviar el correo${emailError ? `: ${emailError}` : '.'}`
+        });
       }
       await refreshData();
     } catch (error) {
